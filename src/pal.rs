@@ -53,28 +53,26 @@ impl f_pixel {
     #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     #[inline(always)]
     pub fn diff(&self, other: &f_pixel) -> f32 {
-        unsafe {
-            use core::arch::wasm32::*;
+        use core::arch::wasm32::*;
 
-            let px = v128_load(self as *const f_pixel as *const v128);
-            let py = v128_load(other as *const f_pixel as *const v128);
+        let px = f32x4(self.0.a, self.0.r, self.0.g, self.0.b);
+        let py = f32x4(other.0.a, other.0.r, other.0.g, other.0.b);
 
-            // y.a - x.a, then broadcast lane 0 to all four
-            let alpha_diff = f32x4_sub(py, px);
-            let alphas = f32x4_splat(f32x4_extract_lane::<0>(alpha_diff));
+        // y.a - x.a, then broadcast lane 0 to all four
+        let alpha_diff = f32x4_sub(py, px);
+        let alphas = f32x4_splat(f32x4_extract_lane::<0>(alpha_diff));
 
-            let mut onblack = f32x4_sub(px, py); // x - y
-            let mut onwhite = f32x4_add(onblack, alphas); // x - y + (y.a - x.a)
+        let mut onblack = f32x4_sub(px, py); // x - y
+        let mut onwhite = f32x4_add(onblack, alphas); // x - y + (y.a - x.a)
 
-            onblack = f32x4_mul(onblack, onblack);
-            onwhite = f32x4_mul(onwhite, onwhite);
-            let max = f32x4_max(onwhite, onblack);
+        onblack = f32x4_mul(onblack, onblack);
+        onwhite = f32x4_mul(onwhite, onwhite);
+        let max = f32x4_max(onwhite, onblack);
 
-            // add rgb (lanes 1,2,3), not a (lane 0)
-            f32x4_extract_lane::<1>(max)
-                + f32x4_extract_lane::<2>(max)
-                + f32x4_extract_lane::<3>(max)
-        }
+        // add rgb (lanes 1,2,3), not a (lane 0)
+        f32x4_extract_lane::<1>(max)
+            + f32x4_extract_lane::<2>(max)
+            + f32x4_extract_lane::<3>(max)
     }
 
     #[cfg(all(target_feature = "neon", target_arch = "aarch64"))]
