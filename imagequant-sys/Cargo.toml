@@ -14,7 +14,7 @@ readme = "README.md"
 edition = "2021"
 links = "imagequant"
 build = "build.rs"
-rust-version = "1.64"
+rust-version = "1.89"
 
 [features]
 default = ["imagequant/default"]
