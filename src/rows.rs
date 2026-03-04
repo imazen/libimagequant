@@ -284,10 +284,10 @@ fn send() {
 
 #[inline(always)]
 unsafe fn box_assume_init<T>(s: Box<[MaybeUninit<T>]>) -> Box<[T]> {
-    core::mem::transmute(s)
+    unsafe { core::mem::transmute(s) }
 }
 
 #[inline(always)]
 unsafe fn slice_assume_init_mut<T>(s: &mut [MaybeUninit<T>]) -> &mut [T] {
-    &mut *(s as *mut [MaybeUninit<T>] as *mut [T])
+    unsafe { &mut *(s as *mut [MaybeUninit<T>] as *mut [T]) }
 }

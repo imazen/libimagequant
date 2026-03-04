@@ -131,7 +131,7 @@ impl<T> RowBitmapMut<'_, MaybeUninit<T>> {
         #[allow(clippy::transmute_ptr_to_ptr)]
         RowBitmap {
             width: self.width,
-            rows: mem::transmute::<&'maybeowned [PointerMut<MaybeUninit<T>>], &'maybeowned [Pointer<T>]>(self.rows.borrow_mut()),
+            rows: unsafe { mem::transmute::<&'maybeowned [PointerMut<MaybeUninit<T>>], &'maybeowned [Pointer<T>]>(self.rows.borrow_mut()) },
         }
     }
 }

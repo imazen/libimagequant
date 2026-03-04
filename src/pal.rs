@@ -1,4 +1,5 @@
 use crate::OrdFloat;
+use crate::simd;
 use arrayvec::ArrayVec;
 use core::iter;
 use core::ops::{Deref, DerefMut};
@@ -24,119 +25,20 @@ const LIQ_WEIGHT_MSE: f64 = 0.45;
 
 /// 4xf32 color using internal gamma.
 ///
-/// ARGB layout is important for x86 SIMD.
-/// I've created the newtype wrapper to try a 16-byte alignment, but it didn't improve perf :(
-#[cfg_attr(
-    any(target_arch = "x86_64", all(target_feature = "neon", target_arch = "aarch64"), all(target_arch = "wasm32", target_feature = "simd128")),
-    repr(C, align(16))
-)]
+/// ARGB layout: [a, r, g, b] as f32x4
+#[repr(C, align(16))]
 #[derive(Debug, Copy, Clone, Default, PartialEq)]
 #[allow(non_camel_case_types)]
 pub struct f_pixel(pub ARGBF);
 
 impl f_pixel {
-    #[cfg(not(any(target_arch = "x86_64", all(target_feature = "neon", target_arch = "aarch64"), all(target_arch = "wasm32", target_feature = "simd128"))))]
+    /// Compute perceptual color difference.
+    ///
+    /// Uses SIMD (SSE/NEON/WASM128) when available, scalar fallback otherwise.
+    /// Dispatched at runtime via archmage tokens (compiles away on known targets).
     #[inline(always)]
     pub fn diff(&self, other: &f_pixel) -> f32 {
-        let alphas = other.0.a - self.0.a;
-        let black = self.0 - other.0;
-        let white = ARGBF {
-            a: 0.,
-            r: black.r + alphas,
-            g: black.g + alphas,
-            b: black.b + alphas,
-        };
-        (black.r * black.r).max(white.r * white.r) +
-        (black.g * black.g).max(white.g * white.g) +
-        (black.b * black.b).max(white.b * white.b)
-    }
-
-    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-    #[inline(always)]
-    pub fn diff(&self, other: &f_pixel) -> f32 {
-        use core::arch::wasm32::*;
-
-        let px = f32x4(self.0.a, self.0.r, self.0.g, self.0.b);
-        let py = f32x4(other.0.a, other.0.r, other.0.g, other.0.b);
-
-        // y.a - x.a, then broadcast lane 0 to all four
-        let alpha_diff = f32x4_sub(py, px);
-        let alphas = f32x4_splat(f32x4_extract_lane::<0>(alpha_diff));
-
-        let mut onblack = f32x4_sub(px, py); // x - y
-        let mut onwhite = f32x4_add(onblack, alphas); // x - y + (y.a - x.a)
-
-        onblack = f32x4_mul(onblack, onblack);
-        onwhite = f32x4_mul(onwhite, onwhite);
-        let max = f32x4_max(onwhite, onblack);
-
-        // add rgb (lanes 1,2,3), not a (lane 0)
-        f32x4_extract_lane::<1>(max)
-            + f32x4_extract_lane::<2>(max)
-            + f32x4_extract_lane::<3>(max)
-    }
-
-    #[cfg(all(target_feature = "neon", target_arch = "aarch64"))]
-    #[inline(always)]
-    pub fn diff(&self, other: &Self) -> f32 {
-        unsafe {
-            use core::arch::aarch64::*;
-
-            let px = vld1q_f32((self as *const Self).cast::<f32>());
-            let py = vld1q_f32((other as *const Self).cast::<f32>());
-
-            // y.a - x.a
-            let mut alphas = vsubq_f32(py, px);
-            alphas = vdupq_laneq_f32(alphas, 0); // copy first to all four
-
-            let mut onblack = vsubq_f32(px, py); // x - y
-            let mut onwhite = vaddq_f32(onblack, alphas); // x - y + (y.a - x.a)
-
-            onblack = vmulq_f32(onblack, onblack);
-            onwhite = vmulq_f32(onwhite, onwhite);
-
-            let max = vmaxq_f32(onwhite, onblack);
-
-            let mut max_r = [0.; 4];
-            vst1q_f32(max_r.as_mut_ptr(), max);
-
-            let mut max_gb = [0.; 4];
-            vst1q_f32(max_gb.as_mut_ptr(), vpaddq_f32(max, max));
-
-            // add rgb, not a
-
-            max_r[1] + max_gb[1]
-        }
-    }
-
-    #[cfg(target_arch = "x86_64")]
-    #[inline(always)]
-    pub fn diff(&self, other: &f_pixel) -> f32 {
-        unsafe {
-            use core::arch::x86_64::*;
-
-            let px = _mm_loadu_ps(self as *const f_pixel as *const f32);
-            let py = _mm_loadu_ps(other as *const f_pixel as *const f32);
-
-            // y.a - x.a
-            let mut alphas = _mm_sub_ss(py, px);
-            alphas = _mm_shuffle_ps(alphas, alphas, 0); // copy first to all four
-
-            let mut onblack = _mm_sub_ps(px, py); // x - y
-            let mut onwhite = _mm_add_ps(onblack, alphas); // x - y + (y.a - x.a)
-
-            onblack = _mm_mul_ps(onblack, onblack);
-            onwhite = _mm_mul_ps(onwhite, onwhite);
-            let max = _mm_max_ps(onwhite, onblack);
-
-            // the compiler is better at horizontal add than I am
-            let mut tmp = [0.; 4];
-            _mm_storeu_ps(tmp.as_mut_ptr(), max);
-
-            // add rgb, not a
-            let res = tmp[1] + tmp[2] + tmp[3];
-            res
-        }
+        simd::diff(self, other)
     }
 
     #[inline]

@@ -38,6 +38,7 @@ mod nearest;
 mod pal;
 mod quant;
 mod remap;
+mod simd;
 mod rows;
 mod seacow;
 
